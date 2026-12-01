@@ -9,7 +9,7 @@
 
     <ItemGroup>
         <PackageReference Include="AwesomeAssertions" Version="9.6.0" />
-        <PackageReference Include="TUnit" Version="1.90.0" />
+        <PackageReference Include="TUnit" Version="1.90.1" />
     </ItemGroup>
 
     <ItemGroup>
