@@ -22,20 +22,17 @@ public sealed class AsyncSingleton<T, T1> : IAsyncSingleton<T, T1>
 
     private readonly AsyncLock _lock = new();
 
-    private readonly Func<T1, ValueTask<T>>? _asyncFactory;
-    private readonly Func<CancellationToken, T1, ValueTask<T>>? _asyncFactoryToken;
+    // The factory and its captured state are only needed until initialization succeeds.
+    private Delegate? _factory;
 
-    private readonly Func<T1, T>? _syncFactory;
-    private readonly Func<CancellationToken, T1, T>? _syncFactoryToken;
-
-    public AsyncSingleton(Func<T1, ValueTask<T>> factory) => _asyncFactory = factory ?? throw new ArgumentNullException(nameof(factory));
+    public AsyncSingleton(Func<T1, ValueTask<T>> factory) => _factory = factory ?? throw new ArgumentNullException(nameof(factory));
 
     public AsyncSingleton(Func<CancellationToken, T1, ValueTask<T>> factory) =>
-        _asyncFactoryToken = factory ?? throw new ArgumentNullException(nameof(factory));
+        _factory = factory ?? throw new ArgumentNullException(nameof(factory));
 
-    public AsyncSingleton(Func<T1, T> factory) => _syncFactory = factory ?? throw new ArgumentNullException(nameof(factory));
+    public AsyncSingleton(Func<T1, T> factory) => _factory = factory ?? throw new ArgumentNullException(nameof(factory));
 
-    public AsyncSingleton(Func<CancellationToken, T1, T> factory) => _syncFactoryToken = factory ?? throw new ArgumentNullException(nameof(factory));
+    public AsyncSingleton(Func<CancellationToken, T1, T> factory) => _factory = factory ?? throw new ArgumentNullException(nameof(factory));
 
     public ValueTask<T> Get(T1 arg, CancellationToken cancellationToken = default) => GetOrCreate(cancellationToken, arg);
 
@@ -64,6 +61,7 @@ public sealed class AsyncSingleton<T, T1> : IAsyncSingleton<T, T1>
             T created = await Create(cancellationToken, a)
                 .NoSync();
 
+            ReleaseFactory();
             _instance = created!;
             _hasValue.Value = true;
 
@@ -89,6 +87,7 @@ public sealed class AsyncSingleton<T, T1> : IAsyncSingleton<T, T1>
 
             T created = CreateSync(cancellationToken, arg);
 
+            ReleaseFactory();
             _instance = created!;
             _hasValue.Value = true;
 
@@ -96,40 +95,27 @@ public sealed class AsyncSingleton<T, T1> : IAsyncSingleton<T, T1>
         }
     }
 
-    private ValueTask<T> Create(CancellationToken cancellationToken, T1 arg)
+    private ValueTask<T> Create(CancellationToken cancellationToken, T1 arg) =>
+        _factory switch
+        {
+            Func<T1, ValueTask<T>> factory => factory(arg),
+            Func<CancellationToken, T1, ValueTask<T>> factory => factory(cancellationToken, arg),
+            Func<T1, T> factory => new ValueTask<T>(factory(arg)),
+            Func<CancellationToken, T1, T> factory => new ValueTask<T>(factory(cancellationToken, arg)),
+            _ => throw new InvalidOperationException("No initialization factory was configured.")
+        };
+
+    private T CreateSync(CancellationToken cancellationToken, T1 arg) =>
+        _factory switch
+        {
+            Func<T1, T> factory => factory(arg),
+            Func<CancellationToken, T1, T> factory => factory(cancellationToken, arg),
+            _ => Create(cancellationToken, arg).AwaitSync()
+        };
+
+    private void ReleaseFactory()
     {
-        if (_asyncFactoryToken is not null)
-            return _asyncFactoryToken(cancellationToken, arg);
-
-        if (_asyncFactory is not null)
-            return _asyncFactory(arg);
-
-        if (_syncFactoryToken is not null)
-            return new ValueTask<T>(_syncFactoryToken(cancellationToken, arg));
-
-        if (_syncFactory is not null)
-            return new ValueTask<T>(_syncFactory(arg));
-
-        throw new InvalidOperationException("No initialization factory was configured.");
-    }
-
-    private T CreateSync(CancellationToken cancellationToken, T1 arg)
-    {
-        if (_syncFactoryToken is not null)
-            return _syncFactoryToken(cancellationToken, arg);
-
-        if (_syncFactory is not null)
-            return _syncFactory(arg);
-
-        if (_asyncFactoryToken is not null)
-            return _asyncFactoryToken(cancellationToken, arg)
-                .AwaitSync();
-
-        if (_asyncFactory is not null)
-            return _asyncFactory(arg)
-                .AwaitSync();
-
-        throw new InvalidOperationException("No initialization factory was configured.");
+        _factory = null;
     }
 
     /// <summary>
@@ -140,12 +126,13 @@ public sealed class AsyncSingleton<T, T1> : IAsyncSingleton<T, T1>
         if (!_disposed.CompareAndSet(false, true))
             return;
 
-        object? local;
+        T? local;
 
         using (_lock.LockSync())
         {
             _hasValue.Value = false;
             local = _instance;
+            ReleaseFactory();
             _instance = default;
         }
 
@@ -165,13 +152,14 @@ public sealed class AsyncSingleton<T, T1> : IAsyncSingleton<T, T1>
         if (!_disposed.CompareAndSet(false, true))
             return;
 
-        object? local;
+        T? local;
 
         using (await _lock.Lock()
                           .NoSync())
         {
             _hasValue.Value = false;
             local = _instance;
+            ReleaseFactory();
             _instance = default;
         }
 
