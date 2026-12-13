@@ -43,8 +43,8 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.139" />
-        <PackageReference Include="Soenneker.Atomics.ValueBools" Version="11.0.60" />
-        <PackageReference Include="Soenneker.Extensions.ValueTask" Version="11.0.140" />
+        <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.141" />
+        <PackageReference Include="Soenneker.Atomics.ValueBools" Version="11.0.61" />
+        <PackageReference Include="Soenneker.Extensions.ValueTask" Version="11.0.141" />
     </ItemGroup>
 </Project>
