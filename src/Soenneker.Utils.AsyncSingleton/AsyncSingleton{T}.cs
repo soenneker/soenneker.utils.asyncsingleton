@@ -4,7 +4,6 @@ using Soenneker.Utils.AsyncSingleton.Abstract;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Soenneker.Asyncs.Locks;
 
 namespace Soenneker.Utils.AsyncSingleton;
 
@@ -16,7 +15,7 @@ public class AsyncSingleton<T> : IAsyncSingleton<T>
     private ValueAtomicBool _hasValue;
     private ValueAtomicBool _disposed;
 
-    private readonly AsyncLock _lock = new();
+    private SingletonGate? _gate;
 
     // The factory and its captured state are only needed until initialization succeeds.
     private Delegate? _factory;
@@ -57,8 +56,12 @@ public class AsyncSingleton<T> : IAsyncSingleton<T>
 
     private async ValueTask<T> Slow(CancellationToken cancellationToken)
     {
-        using (await _lock.Lock(cancellationToken)
-                          .NoSync())
+        cancellationToken.ThrowIfCancellationRequested();
+        SingletonGate? contended = SingletonGate.Enter(ref _gate);
+        if (contended is not null)
+            contended.Lease = await contended.Lock.Lock(cancellationToken).NoSync();
+
+        try
         {
             if (_disposed.Value)
                 throw new ObjectDisposedException(typeof(AsyncSingleton<T>).Name);
@@ -75,6 +78,10 @@ public class AsyncSingleton<T> : IAsyncSingleton<T>
 
             return created;
         }
+        finally
+        {
+            SingletonGate.Exit(ref _gate);
+        }
     }
 
     public T GetSync(CancellationToken cancellationToken = default)
@@ -85,7 +92,8 @@ public class AsyncSingleton<T> : IAsyncSingleton<T>
         if (_hasValue.Value)
             return _instance!;
 
-        using (_lock.LockSync())
+        SingletonGate.EnterSync(ref _gate);
+        try
         {
             if (_disposed.Value)
                 throw new ObjectDisposedException(typeof(AsyncSingleton<T>).Name);
@@ -100,6 +108,10 @@ public class AsyncSingleton<T> : IAsyncSingleton<T>
             _hasValue.Value = true;
 
             return created;
+        }
+        finally
+        {
+            SingletonGate.Exit(ref _gate);
         }
     }
 
@@ -138,12 +150,17 @@ public class AsyncSingleton<T> : IAsyncSingleton<T>
 
         T? local;
 
-        using (_lock.LockSync())
+        SingletonGate.EnterSync(ref _gate);
+        try
         {
             _hasValue.Value = false;
             local = _instance;
             ReleaseFactory();
             _instance = default;
+        }
+        finally
+        {
+            SingletonGate.Exit(ref _gate);
         }
 
         // Prefer async disposal if supported (even in sync Dispose).
@@ -167,13 +184,20 @@ public class AsyncSingleton<T> : IAsyncSingleton<T>
 
         T? local;
 
-        using (await _lock.Lock()
-                          .NoSync())
+        SingletonGate? contended = SingletonGate.Enter(ref _gate);
+        if (contended is not null)
+            contended.Lease = await contended.Lock.Lock().NoSync();
+
+        try
         {
             _hasValue.Value = false;
             local = _instance;
             ReleaseFactory();
             _instance = default;
+        }
+        finally
+        {
+            SingletonGate.Exit(ref _gate);
         }
 
         if (local is IAsyncDisposable ad)
