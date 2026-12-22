@@ -44,7 +44,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.147" />
+        <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.149" />
         <PackageReference Include="Soenneker.Atomics.ValueBools" Version="11.0.63" />
         <PackageReference Include="Soenneker.Extensions.ValueTask" Version="11.0.143" />
     </ItemGroup>
